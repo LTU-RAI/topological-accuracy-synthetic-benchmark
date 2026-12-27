@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Generated dataset and results (python3 generate_dataset.py, gt_validator.py)
+dataset/
+*/results/
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store

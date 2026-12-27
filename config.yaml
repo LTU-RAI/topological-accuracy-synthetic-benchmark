@@ -1,0 +1,183 @@
+# Dataset configuration. All ranges [lo, hi] are sampled uniformly. Distances are in cells
+# unless stated otherwise. The same config always gives the same dataset.
+seed: 2026                  # 2026 = the published dataset; change it for a new, different dataset
+output_dir: dataset         # relative to this file (or --out on the command line)
+
+# --- occupancy map output (ROS 2 map_server format) -------------------------
+resolution: 0.1             # m / cell
+origin: [0.0, 0.0, 0.0]
+outside: occupied           # occupied | unknown (unknown: only a wall band of
+wall_thickness: 10          #   `wall_thickness` cells stays occupied, the rest is 205)
+
+# --- ground truth -----------------------------------------------------------
+gt:
+  deadend_region: branch    # branch: the whole leaf pathway is a dead end; tip: only its end
+  tip_factor: 1.5           # tip mode: radius = tip_factor * corridor width
+  intersection_cut_margin: 2  # every intersection region is extended this far along each
+                            #   corridor into the pathways (a tolerance for tight junctions);
+                            #   0 = exact corner polygon. Only the GT labels change: the
+                            #   occupancy maps are the same for every value
+  junction_wall_margin: 8   # wall cells within this distance whose nearest free cell is in an
+                            #   intersection belong to that intersection's mask, so wall noise
+                            #   at corners stays part of it (must be >= bumps.band)
+
+# --- validation of every map (base maps and variants) -------------------------
+validation:
+  gap_r: 2.0                # corridors must stay wider than ~2 * gap_r
+  wall_r: 2.0               # walls must stay thicker than ~2 * wall_r
+  min_corridor_width: 6     # noisy maps are widened to this along every GT pathway; every
+                            #   map must let a disc of this diameter pass every corridor
+  max_retries: 30           # a variant that fails is re-sampled with a new seed this often,
+  max_base_retries: 10      #   then its base map (and all its variants) is regenerated
+
+# --- base maps ------------------------------------------------------------------
+base_maps:
+  grid:                     # orthogonal corridors on a jittered lattice
+    count: 25
+    nx: [4, 7]              # lattice columns
+    ny: [3, 6]              # lattice rows
+    map_spacing: [40, 110]  # per map: mean cells between lattice lines (dense .. sparse maps)
+    spacing_jitter: 0.3     # every gap: mean x [0.7, 1.3]
+    min_spacing: 36         # corridor widths are capped at the smallest gap - wall_min
+    spacing_ref: 85         # maps denser than this get nx, ny x 85 / spacing (similar size)
+    width: [17, 31]         # corridor width (odd)
+    keep_fraction: [0.55, 0.95]   # fraction of the lattice edges kept
+    loop_prob: 0.2          # probability that a non-tree lattice edge is added (loops)
+    leaf_shorten: [0.4, 1.0]
+    min_leaf_len: 40
+    margin: 35              # cells between the map and the border
+    min_intersections: 3
+    wall_min: 16            # min wall between corridors that do not meet
+    max_grow: 250           # added structures stay within this many cells of the map
+    corridors:              # straight corridors with side branches (synthmap/features.py)
+      count: [0, 2]         # per map (0 = none): the density varies from map to map
+      width: [17, 25]       # main corridor
+      branches: [3, 7]      # side-branch nodes along it
+      spacing: [30, 110]    # between side-branch nodes, drawn for every gap
+                            #   (at least the branch widths + wall_min)
+      p_both_sides: 0.35    # side branches to both sides at a node (4-way), else one side
+      branch_width: [11, 17]
+      branch_extra: [6, 30] # side-branch length beyond the minimum dead-end depth
+      end_extra: [8, 40]    # corridor length past the last side branch beyond the minimum
+      growth:               # every side-branch end and the corridor end (growth tip) is
+        p_connect: 0.4      #   connected to a nearby node / pathway of the map (a loop),
+        p_extend: 0.3       #   or extended by a pathway with turns and side branches whose
+                            #   ends are growth tips again (up to max_depth levels),
+                            #   or else left as a dead end
+        max_depth: 2
+        connect_dist: [30, 250]
+        ext_steps: [1, 3]   # segments of an extension
+        ext_length: [45, 120]
+        p_turn: 0.5         # an extension segment turns (grid 90 deg, organic 25-70 deg)
+        p_branch: 0.6       # side branch at a node of an extension
+  organic:                  # corridors at arbitrary angles on a pruned Delaunay graph
+    count: 25
+    size_x: [650, 950]
+    size_y: [500, 750]
+    node_spacing: [75, 100]
+    max_edge_factor: 1.7
+    width: [17, 30]
+    min_angle: 50           # min angle between corridors meeting at a node (deg)
+    wall_min: 16            # min wall thickness between unrelated corridors
+    loop_prob: 0.3
+    leaf_shorten: [0.5, 1.0]
+    min_leaf_len: 45
+    margin: 35
+    min_intersections: 3
+    max_grow: 250
+    corridors:              # as for grid
+      count: [0, 2]
+      width: [17, 25]
+      branches: [3, 7]
+      spacing: [30, 110]
+      p_both_sides: 0.35
+      branch_width: [11, 17]
+      branch_extra: [6, 30]
+      end_extra: [8, 40]
+      growth:
+        p_connect: 0.4
+        p_extend: 0.3
+        max_depth: 2
+        connect_dist: [30, 250]
+        ext_steps: [1, 3]
+        ext_length: [45, 120]
+        p_turn: 0.5
+        p_branch: 0.6
+  max_size: 1000            # the longest side of a base map (larger maps are re-sampled)
+  deadend_min_depth_factor: 3.0   # every dead end reaches >= this x its corridor width beyond
+                                  #   the intersection edge; 0 = no limit
+
+# --- variants --------------------------------------------------------------------
+# Every base map gets: the map itself (no_noise), a rotation per angle (rotation), the
+# rotation + all noise of a level per angle (noise_rotation_low / _medium / _high) and the
+# high-noise maps + obstacles (rotation_noise_obstacles).
+rotations: 24               # number of rotations, evenly spaced over 360 deg starting at 0
+                            #   (24: 0, 15, ..., 345 deg), counter-clockwise
+
+# All noise of a level is applied together, in this order, after the rotation.
+noise_levels:
+  low:
+    shift:                    # random local skew: column strips moved up/down, row strips left/right
+      strip_width: [10, 40]   # cells per strip
+      max_step: 3             # max offset difference between neighbouring strips
+      max_total: 10           # max absolute offset of any strip
+      axes: [columns, rows]
+    warp:                     # smooth elastic deformation
+      amplitude: [3, 8]       # max displacement
+      sigma: [35, 60]         # smoothness
+      max_grad: 0.15          # max |Jacobian - I| (keeps the warp invertible)
+    bumps:                    # round bumps added to / cut out of the walls
+      density: [3, 6]         # per 100 wall-edge cells
+      radius: [1.5, 2.5]
+      p_add: 0.5              # probability that a bump adds wall (else removes)
+      band: 5                 # max distance from the original wall edge that a bump may change
+    rough:                    # ragged, scan-like wall edges (topology-safe single-cell flips)
+      density: [15, 30]       # flips per 100 wall-edge cells
+      band: 1.5
+  medium:
+    shift:
+      strip_width: [8, 35]
+      max_step: 5
+      max_total: 20
+      axes: [columns, rows]
+    warp:
+      amplitude: [6, 14]
+      sigma: [32, 55]
+      max_grad: 0.25
+    bumps:
+      density: [6, 12]
+      radius: [1.75, 3.0]
+      p_add: 0.5
+      band: 6
+    rough:
+      density: [30, 55]
+      band: 2.0
+  high:
+    shift:
+      strip_width: [6, 30]
+      max_step: 8
+      max_total: 30
+      axes: [columns, rows]
+    warp:
+      amplitude: [10, 20]
+      sigma: [30, 50]
+      max_grad: 0.35
+    bumps:
+      density: [10, 18]
+      radius: [2.0, 3.5]
+      p_add: 0.5
+      band: 7
+    rough:
+      density: [50, 85]
+      band: 2.5
+
+# Obstacles of the rotation_noise_obstacles maps (added to the noise_rotation_high map of the
+# same name, synthmap/obstacles.py)
+obstacles:
+  density: [6.0, 12.0]      # obstacles per 10 000 free cells (fewer if there is no room)
+  diameter: [1, 4]          # integer; deformed discs never wider than this
+  size_exponent: 1.0        # P(d) ~ d^-size_exponent: small obstacles are more common
+  deform: [0.1, 0.35]       # outline pulled in by up to this fraction of the radius
+  min_gap: 5                # free cells between an obstacle and any wall or other obstacle,
+                            #   on every side (a robot can pass on both sides)
+  node_clearance: 3         # cells between an obstacle and any GT node point
